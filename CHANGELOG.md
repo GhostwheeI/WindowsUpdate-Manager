@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added a double-click launcher that starts PowerShell with a process-scoped execution-policy bypass and leaves the window open after an error.
+
 ## 3.1.0
 
 Existing configuration files keep working. Menu numbers 1 to 14 are unchanged.

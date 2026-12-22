@@ -20,14 +20,16 @@ Every change is tested on Windows 11 (ARM64) and Windows Server 2025 (x64), each
 
 ## Quick start
 
-Download `WindowsUpdate-Manager.ps1`, then run this in its folder:
+Download `WindowsUpdate-Manager.ps1` and `Run-WindowsUpdate-Manager.cmd` to the same folder, then double-click the `.cmd` file. It starts PowerShell 7 if installed, otherwise Windows PowerShell 5.1, and keeps the window open after an error. The script requests administrator access through UAC when needed; Windows still requires an administrator account or credentials.
+
+To start the script directly from PowerShell instead:
 
 ```powershell
 Unblock-File .\WindowsUpdate-Manager.ps1
 powershell.exe -ExecutionPolicy Bypass -File .\WindowsUpdate-Manager.ps1
 ```
 
-Windows asks for administrator rights, the script offers to install PSWindowsUpdate if it is missing, and a short wizard asks for your preferences. `-ExecutionPolicy Bypass` applies to this one run only.
+The launcher and command apply `-ExecutionPolicy Bypass` to that PowerShell process only. They cannot override an execution policy enforced by Group Policy. The script offers to install PSWindowsUpdate if it is missing, then a short wizard asks for your preferences.
 
 ## What the menu does
 
