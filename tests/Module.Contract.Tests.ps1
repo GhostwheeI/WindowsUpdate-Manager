@@ -6,7 +6,7 @@ BeforeDiscovery {
   $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'Stubs.ps1'), [ref]$null, [ref]$null)
   $functions = $ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $true)
   $cases = foreach ($function in ($functions | Where-Object { $_.Name -match '-WU|WindowsUpdate$' })) {
-    @{ Command = $function.Name; Parameters = @($function.Body.ParamBlock.Parameters.Name.VariablePath.UserPath) }
+    @{ Command = $function.Name; Parameters = @($function.Body.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath }) }
   }
   $moduleMissing = -not (Get-Module -ListAvailable -Name PSWindowsUpdate)
 }

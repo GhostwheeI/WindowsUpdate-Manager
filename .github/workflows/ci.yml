@@ -29,20 +29,34 @@ jobs:
       run:
         shell: ${{ matrix.shell }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Show the environment
         run: |
           $PSVersionTable | Format-Table
           Get-CimInstance Win32_OperatingSystem | Format-List Caption, BuildNumber, OSArchitecture, ProductType
 
-      - name: Install modules
+      # PowerShell 7 downloads the test tools much faster than Windows PowerShell 5.1 does.
+      - name: Install the test tools
+        shell: pwsh
         run: |
-          [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-          if ($PSVersionTable.PSVersion.Major -lt 6) { Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Scope CurrentUser -Force | Out-Null }
-          Set-PSRepository PSGallery -InstallationPolicy Trusted
-          Install-Module Pester -MinimumVersion 5.5.0 -MaximumVersion 5.99.99 -Scope CurrentUser -Force -SkipPublisherCheck
-          Install-Module PSScriptAnalyzer, PSWindowsUpdate -Scope CurrentUser -Force
+          $folder = Join-Path $env:RUNNER_TEMP 'modules'
+          New-Item -ItemType Directory -Path $folder | Out-Null
+          Save-PSResource -Name Pester -Version '[5.5.0,6.0.0)' -Repository PSGallery -Path $folder -TrustRepository
+          Save-PSResource -Name PSScriptAnalyzer -Repository PSGallery -Path $folder -TrustRepository
+          # Without the folders of PowerShell 7, which Windows PowerShell must not load modules from.
+          "PSModulePath=$folder;$([Environment]::GetEnvironmentVariable('PSModulePath', 'Machine'))" >> $env:GITHUB_ENV
+
+      - name: Real run - install PSWindowsUpdate the way the script does
+        timeout-minutes: 10
+        run: |
+          . .\WindowsUpdate-Manager.ps1 -ConfigPath .\ci\config.json
+          $script:IsElevated = Test-IsAdmin
+          Measure-Command { Install-GalleryModule } | Select-Object TotalSeconds | Out-Host
+          $installed = Get-InstalledModuleVersion
+          $latest = Get-GalleryModuleVersion
+          "Installed: $installed   Gallery: $latest"
+          if ($installed -ne $latest) { throw 'The installed version is not the latest one.' }
 
       - name: PSScriptAnalyzer
         run: |
