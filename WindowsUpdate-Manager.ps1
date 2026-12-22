@@ -909,17 +909,27 @@ function New-SystemRestorePoint {
     }
     if ($result.ReturnValue -ne 0) { throw "Windows returned error $($result.ReturnValue)." }
 
-    # Windows reports success without creating anything when a restore point was made in the last 24 hours.
-    $after = & $getLatest
-    if ($after -and (-not $before -or $after.SequenceNumber -gt $before.SequenceNumber)) {
-      Write-Success 'Restore point created.'
-      return 'Created'
+    # Windows reports success without creating anything when the last restore point is less than 24
+    # hours old. Otherwise the new one can take some seconds to appear.
+    $isRecent = $false
+    if ($before -and "$($before.CreationTime)" -match '^\d{14}') {
+      $created = [datetime]::ParseExact($Matches[0], 'yyyyMMddHHmmss', [Globalization.CultureInfo]::InvariantCulture)
+      $isRecent = (([datetime]::UtcNow - $created).TotalHours -lt 24)
     }
-    if ($before) {
+    $attempts = if ($isRecent) { 1 } else { 20 }
+    for ($i = 1; $i -le $attempts; $i++) {
+      $after = & $getLatest
+      if ($after -and (-not $before -or $after.SequenceNumber -gt $before.SequenceNumber)) {
+        Write-Success 'Restore point created.'
+        return 'Created'
+      }
+      if ($i -lt $attempts) { Start-Sleep -Seconds 2 }
+    }
+    if ($isRecent) {
       Write-Info "No new restore point: Windows allows one per 24 hours. The existing one is '$($before.Description)'."
       return 'Skipped'
     }
-    Write-Warn 'Windows accepted the request, but no restore point exists. Check System Protection.'
+    Write-Warn 'Windows accepted the request, but the restore point did not appear. Check System Protection.'
     return 'Failed'
   } catch {
     Write-Err "The restore point could not be created: $($_.Exception.Message)" -ErrorRecord $_
@@ -1324,11 +1334,12 @@ function Find-UpdatePackage {
   if ($described.Count -gt 0) { return $described }
 
   $params = Get-WUParameter
-  $builds = @(Get-WUHistory @params -Last 200 | Expand-Result | Where-Object { $_.Title -match "\b$KB\b" -and $_.Title -match '\((\d{5}\.\d+)\)' } |
-      ForEach-Object { [regex]::Match($_.Title, '\((\d{5}\.\d+)\)').Groups[1].Value } | Select-Object -Unique)
+  # Only the part after the dot is compared: version 25H2 calls itself 26200, its packages say 26100.
+  $revisions = @(Get-WUHistory @params -Last 200 | Expand-Result | Where-Object { $_.Title -match "\b$KB\b" -and $_.Title -match '\(\d{5}\.(\d+)\)' } |
+      ForEach-Object { [regex]::Match($_.Title, '\(\d{5}\.(\d+)\)').Groups[1].Value } | Select-Object -Unique)
   return @($rollups | Where-Object {
       $version = ($_.PackageName -split '~')[-1]
-      @($builds | Where-Object { $version.StartsWith("$_.") }).Count -gt 0
+      $version -match '^\d{5}\.(\d+)\.' -and $Matches[1] -in $revisions
     })
 }
 

@@ -354,8 +354,23 @@ Describe 'WindowsUpdate-Manager' {
       New-SystemRestorePoint 6>$null | Should -Be 'Created'
     }
 
+    It 'waits for a new one that Windows shows only after some seconds' {
+      $script:calls = 0
+      Mock Start-Sleep { }
+      Mock Get-CimInstance { $script:calls++; if ($script:calls -gt 4) { [pscustomobject]@{ SequenceNumber = 1; Description = 'x' } } }
+      Mock Invoke-CimMethod { [pscustomobject]@{ ReturnValue = 0 } }
+      New-SystemRestorePoint 6>$null | Should -Be 'Created'
+    }
+
+    It 'returns Failed when none appears although the last one is old' {
+      Mock Start-Sleep { }
+      Mock Get-CimInstance { [pscustomobject]@{ SequenceNumber = 5; Description = 'x'; CreationTime = '20200101000000.000000-000' } }
+      Mock Invoke-CimMethod { [pscustomobject]@{ ReturnValue = 0 } }
+      New-SystemRestorePoint 6>$null | Should -Be 'Failed'
+    }
+
     It 'returns Skipped within the 24-hour limit' {
-      Mock Get-CimInstance { [pscustomobject]@{ SequenceNumber = 5; Description = 'x' } }
+      Mock Get-CimInstance { [pscustomobject]@{ SequenceNumber = 5; Description = 'x'; CreationTime = [datetime]::UtcNow.AddHours(-2).ToString('yyyyMMddHHmmss') + '.000000-000' } }
       Mock Invoke-CimMethod { [pscustomobject]@{ ReturnValue = 0 } }
       New-SystemRestorePoint 6>$null | Should -Be 'Skipped'
     }
@@ -404,7 +419,7 @@ Describe 'WindowsUpdate-Manager' {
         [pscustomobject]@{ PackageName = 'Package_for_RollupFix~31bf3856ad364e35~amd64~~26100.1150.1.7'; PackageState = 'Superseded' }
       )
       Mock Get-WindowsPackage { if ($PackageName) { [pscustomobject]@{ Description = 'Fix for RollupFix'; SupportInformation = '' } } else { $script:packages } }
-      Mock Get-WUHistory { [pscustomobject]@{ Title = '2024-09 Cumulative Update for Windows 11 (KB5043080) (26100.1742)' } }
+      Mock Get-WUHistory { [pscustomobject]@{ Title = '2024-09 Cumulative Update for Windows 11 (KB5043080) (26200.1742)' } }
       Mock Remove-WindowsPackage { [pscustomobject]@{ RestartNeeded = $false } }
       Mock Remove-WindowsUpdate { }
     }
