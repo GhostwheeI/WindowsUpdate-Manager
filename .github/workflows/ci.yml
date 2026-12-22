@@ -1,0 +1,164 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / ${{ matrix.shell }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # windows-11-arm is a Windows 11 desktop; windows-2025 covers x64 and Windows Server.
+        os: [windows-11-arm, windows-2025]
+        # powershell is Windows PowerShell 5.1, pwsh is PowerShell 7.
+        shell: [powershell, pwsh]
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Show the environment
+        run: |
+          $PSVersionTable | Format-Table
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption, BuildNumber, OSArchitecture, ProductType
+
+      # PowerShell 7 downloads the test tools much faster than Windows PowerShell 5.1 does.
+      - name: Install the test tools
+        shell: pwsh
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP 'modules'
+          New-Item -ItemType Directory -Path $folder | Out-Null
+          Save-PSResource -Name Pester -Version '[5.5.0,6.0.0)' -Repository PSGallery -Path $folder -TrustRepository
+          Save-PSResource -Name PSScriptAnalyzer -Repository PSGallery -Path $folder -TrustRepository
+          # Without the folders of PowerShell 7, which Windows PowerShell must not load modules from.
+          "PSModulePath=$folder;$([Environment]::GetEnvironmentVariable('PSModulePath', 'Machine'))" >> $env:GITHUB_ENV
+
+      - name: Real run - install PSWindowsUpdate the way the script does
+        timeout-minutes: 10
+        run: |
+          . .\WindowsUpdate-Manager.ps1 -ConfigPath .\ci\config.json
+          $script:IsElevated = Test-IsAdmin
+          Measure-Command { Install-GalleryModule } | Select-Object TotalSeconds | Out-Host
+          $installed = Get-InstalledModuleVersion
+          $latest = Get-GalleryModuleVersion
+          "Installed: $installed   Gallery: $latest"
+          if ($installed -ne $latest) { throw 'The installed version is not the latest one.' }
+
+      - name: PSScriptAnalyzer
+        run: |
+          $findings = @(Invoke-ScriptAnalyzer -Path .\WindowsUpdate-Manager.ps1 -Settings .\PSScriptAnalyzerSettings.psd1)
+          $findings | Format-Table RuleName, Severity, Line, Message -AutoSize -Wrap
+          if ($findings.Count -gt 0) { throw "$($findings.Count) finding(s)" }
+
+      - name: Pester
+        if: ${{ !cancelled() }}
+        run: |
+          Import-Module Pester -MinimumVersion 5.5.0 -MaximumVersion 5.99.99
+          $config = New-PesterConfiguration
+          $config.Run.Path = '.\tests'
+          $config.Run.Throw = $true
+          $config.Output.Verbosity = 'Detailed'
+          Invoke-Pester -Configuration $config
+
+      - name: Real run - Status
+        if: ${{ !cancelled() }}
+        run: |
+          & (Get-Process -Id $PID).Path -NoProfile -File .\WindowsUpdate-Manager.ps1 -Action Status -ConfigPath .\ci\config.json -OutputPath .\ci\status.json
+          $code = $LASTEXITCODE
+          Get-Content .\ci\status.json
+          if ($code -ne 0) { throw "Exit code $code" }
+
+      - name: Real run - Scan
+        if: ${{ !cancelled() }}
+        run: |
+          & (Get-Process -Id $PID).Path -NoProfile -File .\WindowsUpdate-Manager.ps1 -Action Scan -ConfigPath .\ci\config.json -OutputPath .\ci\scan.json
+          $code = $LASTEXITCODE
+          Get-Content .\ci\scan.json
+          if ($code -ne 0) { throw "Exit code $code" }
+
+      - name: Real run - Report
+        if: ${{ !cancelled() }}
+        run: |
+          & (Get-Process -Id $PID).Path -NoProfile -File .\WindowsUpdate-Manager.ps1 -Action Report -ConfigPath .\ci\config.json -OutputPath .\ci\report.txt
+          $code = $LASTEXITCODE
+          Get-Content .\ci\report.txt
+          if ($code -ne 0) { throw "Exit code $code" }
+
+      # Defender can update itself at any moment, so only updates offered before and after count.
+      - name: Real run - select updates by ID, as an installation does
+        if: ${{ !cancelled() }}
+        run: |
+          . .\WindowsUpdate-Manager.ps1 -ConfigPath .\ci\config.json
+          $script:Config = Get-DefaultConfig
+          Import-Module PSWindowsUpdate
+          $before = @(Invoke-UpdateScan)
+          if ($before.Count -eq 0) { '::notice::Skipped: no updates are offered.'; exit 0 }
+          $byId = @(Invoke-UpdateScan -Filter (Get-UpdateSelector -Item $before))
+          $after = @(Invoke-UpdateScan)
+          $expected = @($before.UpdateID | Where-Object { $_ -in $after.UpdateID })
+          "Before: $($before.Count)   By ID: $($byId.Count)   After: $($after.Count)"
+          $missing = @($expected | Where-Object { $_ -notin $byId.UpdateID })
+          $extra = @($byId.UpdateID | Where-Object { $_ -notin $before.UpdateID })
+          if ($missing.Count -gt 0 -or $extra.Count -gt 0) { throw "Missing: $($missing -join ', ')  Extra: $($extra -join ', ')" }
+
+      - name: Real run - restore points
+        if: ${{ !cancelled() && matrix.os == 'windows-11-arm' }}
+        run: |
+          # This command does not exist in PowerShell 7.
+          powershell.exe -NoProfile -Command "Enable-ComputerRestore -Drive 'C:\'"
+          . .\WindowsUpdate-Manager.ps1 -ConfigPath .\ci\config.json
+          $script:Config = Get-DefaultConfig
+          $script:IsElevated = Test-IsAdmin
+          $first = New-SystemRestorePoint -Description 'CI test'
+          $second = New-SystemRestorePoint -Description 'CI test, within 24 hours'
+          "First: $first   Second: $second"
+          if ($first -ne 'Created' -or $second -ne 'Skipped') { throw 'Expected Created, then Skipped.' }
+
+      # The runner is discarded afterwards, so one small update can be installed for real. Everything
+      # but Microsoft Defender updates goes on the exclusion list, which this tests as well.
+      - name: Real run - Install Defender updates, exclude the rest
+        if: ${{ !cancelled() }}
+        run: |
+          $defender = 'KB4052623', 'KB2267602'
+          $scan = @(Get-Content .\ci\scan.json -Raw | ConvertFrom-Json | ForEach-Object { $_ })
+          $wanted = @($scan | Where-Object { $_.KB -in $defender })
+          if ($wanted.Count -eq 0 -or @($scan | Where-Object { -not $_.KB }).Count -gt 0) {
+            '::notice::Skipped: no Defender update is offered, or an update without a KB number could not be excluded.'
+            exit 0
+          }
+          $excluded = @($scan.KB | Where-Object { $_ -notin $defender } | Select-Object -Unique)
+          @{ ConfigVersion = 2; ExcludedKBs = $excluded } | ConvertTo-Json | Set-Content .\ci\install.config.json -Encoding UTF8
+          & (Get-Process -Id $PID).Path -NoProfile -File .\WindowsUpdate-Manager.ps1 -Action Install -ConfigPath .\ci\install.config.json -OutputPath .\ci\install.json
+          $code = $LASTEXITCODE
+          $rows = @(Get-Content .\ci\install.json -Raw | ConvertFrom-Json | ForEach-Object { $_ })
+          $rows | Format-Table Result, KB, Title -AutoSize -Wrap
+          if ($code -notin 0, 3010) { throw "Exit code $code" }
+          if (@($rows | Where-Object { $_.KB -in $defender -and $_.Result -ne 'Installed' }).Count -gt 0) { throw 'A Defender update was not installed.' }
+          if (@($rows | Where-Object { $_.KB -in $excluded -and $_.Result -ne 'Excluded' }).Count -gt 0) { throw 'An excluded update was not excluded.' }
+          exit 0
+
+      - name: Real run - find the packages of installed updates (read only)
+        if: ${{ !cancelled() }}
+        run: |
+          . .\WindowsUpdate-Manager.ps1 -ConfigPath .\ci\config.json
+          $script:Config = Get-DefaultConfig
+          Import-Module PSWindowsUpdate
+          foreach ($kb in (Get-HotFix | Where-Object { $_.HotFixID } | Select-Object -ExpandProperty HotFixID -Unique)) {
+            $packages = @(Find-UpdatePackage -KB $kb)
+            "${kb}: $($packages.Count) package(s) $($packages.PackageName -join ', ')"
+          }
+          Get-WindowsPackage -Online | Where-Object { $_.PackageName -match '^Package_for' } | Format-Table PackageState, ReleaseType, PackageName -AutoSize -Wrap

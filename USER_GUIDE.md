@@ -1,230 +1,190 @@
-# Windows Update Manager v3.0 - User Guide
+# Windows Update Manager - User Guide
 
-**Author:** Ghostwheel
-**Version:** 3.0.0
-**Created:** 2026-01-19
+For version 3.1.0. The [README](README.md) covers requirements, the quick start and scheduled tasks.
 
----
+- [Starting the script](#starting-the-script)
+- [Menu](#menu)
+- [Settings](#settings)
+- [Unattended mode](#unattended-mode)
+- [Remote computers](#remote-computers)
+- [Configuration file](#configuration-file)
+- [Logs and reports](#logs-and-reports)
+- [Troubleshooting](#troubleshooting)
 
-## Overview
+## Starting the script
 
-Windows Update Manager v3 is a professional, production-ready PowerShell script that provides comprehensive Windows Update management through an intuitive menu-driven interface. This enhanced version includes automatic dependency management, system safety features, and advanced configuration options.
+```powershell
+.\WindowsUpdate-Manager.ps1 [-Action <name>] [-OutputPath <file>] [-ConfigPath <file>] [-LogPath <file>]
+                            [-NoElevation] [-SkipDependencyCheck] [-Silent]
+```
 
----
+| Parameter | Effect |
+|---|---|
+| `-Action` | `Menu` (default), or `Status`, `Scan`, `Install`, `History`, `Report` for an unattended run |
+| `-OutputPath` | With `-Action`: save the result as `.csv`, `.json`, or text for any other extension |
+| `-ConfigPath` | Configuration file. Default: `%APPDATA%\WindowsUpdateManager\config.json` |
+| `-LogPath` | Write a transcript of the session to this file |
+| `-NoElevation` | Do not ask for administrator rights. Most actions then fail |
+| `-SkipDependencyCheck` | Do not offer to install PSWindowsUpdate |
+| `-Silent` | Accepted with `-Action`, which never prompts anyway. Rejected on its own |
 
-## 🎯 Key Features
+`Get-Help .\WindowsUpdate-Manager.ps1 -Full` shows the same information.
 
-### Automatic Dependency Management
-- ✅ **Auto-detection** of PowerShell version with upgrade recommendations
-- ✅ **Auto-installation** of NuGet provider when needed
-- ✅ **Auto-installation** of PSWindowsUpdate module
-- ✅ **PowerShell 7.5+ installation** offering with clear benefits explanation
-- ✅ **Intelligent fallback** to Windows PowerShell 5.1 if user declines upgrade
+**What happens at the start**
 
-### Enhanced User Interface
-- 🎨 **Color-coded messages** (Info: Cyan, Success: Green, Warning: Yellow, Error: Red)
-- 📊 **Status indicators** (✓ Success, ✗ Error, ⚠ Warning, ℹ Info)
-- 📈 **Progress tracking** for long operations
-- 🖥️ **Professional banner** and menu system
-- 👁️ **Visual elevation indicator** (shows when running as Administrator)
+1. Without administrator rights, the script opens a new window and Windows asks for permission. If you decline, the menu opens anyway with a warning.
+2. If PSWindowsUpdate is missing, the script offers to install it from the PowerShell Gallery.
+3. On the first run, a wizard asks for the update source, restarts, restore points and sounds. In Windows PowerShell 5.1 it also offers PowerShell 7 once. You do not need it.
 
-### Safety Features
-- 🛡️ **Pre-flight system checks** (internet connectivity, disk space, service status)
-- 💾 **Automatic restore point creation** before updates (configurable)
-- 📝 **Comprehensive error logging** with timestamps
-- 🔄 **Automatic self-elevation** to Administrator when needed
-- ⚠️ **Confirmation prompts** for destructive operations
+## Menu
 
-### Update Management
-- 🔍 **Smart update scanning** with category filtering
-- 📦 **Install all or selected** updates
-- 🚫 **KB exclusion list** (persistent hide list)
-- 👁️ **Hide/unhide updates** by selection or KB number
-- ❌ **Uninstall updates** by KB number
-- 📜 **Update history** viewing and export
-- 🌐 **Remote update management** via Invoke-WUJob
+### Updates
 
-### Configuration & Reporting
-- ⚙️ **Persistent JSON configuration** with validation
-- 🎛️ **First-run wizard** for initial setup
-- 📊 **Compliance report generation**
-- 📁 **Export to CSV** for scan results and history
-- 🔧 **Flexible logging** with transcript support
+**1 Status** shows the Windows version, whether a restart is pending, whether an installation is running, the last successful search and installation, free disk space, and policies that hold updates back.
 
----
+**2 Scan for updates** lists what is available. You can filter by title, KB number, or category (security, critical, drivers), and save the list as CSV.
 
-## 📋 Requirements
+**3 Install ALL updates** scans, shows the list without excluded KBs, asks once, and installs everything in one go. Afterwards it lists each update that was not installed.
 
-### Minimum Requirements
-- Windows 10/11 or Windows Server 2016+
-- Windows PowerShell 5.1 or PowerShell 7.x
-- Administrator privileges (script will auto-elevate)
-- Internet connectivity for updates
+**4 Install SELECTED updates** lets you choose from the last scan or a new one. A selection window opens where Windows provides one. Otherwise, type numbers such as `1,3-5` or `all`. If you select an excluded KB, the script asks before installing it.
 
-### Recommended
-- PowerShell 7.5 or later (script will offer to install)
-- 10GB+ free disk space
-- Active Windows Update service
+Both install actions run these steps first:
 
-### Dependencies (Auto-Installed)
-- NuGet package provider (2.8.5.201+)
-- PSWindowsUpdate module (latest version)
+| Check | Result |
+|---|---|
+| Free space on the system drive | Below 5 GB is a problem, below 10 GB a warning |
+| Windows Update service | Disabled is a problem. Stopped is normal, because Windows starts it on demand |
+| Connection to the update server, or to WSUS if configured | Warning only |
+| Pending restart | Warning only |
+| Restore point | Created if turned on. If that fails, you decide whether to continue |
 
----
+If an installation needs a restart, the script asks, unless you changed that in the settings.
 
-## 🚀 Getting Started
+### Manage
 
-### First Run
+**5 Hide SELECTED updates** tells Windows Update not to offer the updates any more. It then offers to add their KBs to the exclusion list too.
 
-1. **Right-click** the script and select "Run with PowerShell"
-   - Or open PowerShell and run: `.\WindowsUpdate-Manager.ps1`
+**6 Unhide by KB** reverses this, and offers to remove the KB from the exclusion list.
 
-2. The script will:
-   - Check for Administrator privileges and **elevate automatically**
-   - Check dependencies and **install if missing**
-   - Offer **PowerShell 7.5+ installation** (optional)
-   - Run the **first-run configuration wizard**
+**7 Uninstall by KB** looks for the installed package that belongs to the KB, shows its name and asks before removing it. Cumulative updates do not always name their KB. In that case the script compares build numbers from the update history. If it does not find exactly one package, it removes nothing. Use Settings > Windows Update > Update history > Uninstall updates instead. Some updates cannot be uninstalled at all.
 
-3. Follow the on-screen prompts to configure your preferences
+**8 Update history** shows the latest entries, 50 by default, and can save them as CSV.
 
-### Configuration Wizard
+### Maintenance
 
-On first run, you'll be asked to configure:
+**9 Reset update components** stops the update services, clears the update cache and registers the components again. Use it when scans or installations keep failing. The history shown in Settings is lost. Installed updates stay. Restart afterwards. This action works on this computer only.
 
-1. **Update Source**
-   - Microsoft Update (includes Windows + Microsoft products) - Recommended
-   - Windows Update only
-
-2. **Auto Reboot**
-   - Whether to automatically reboot after updates if required
-
-3. **Create Restore Point**
-   - Whether to create system restore points before installing updates (Recommended)
-
----
-
-## 📚 Menu Options
-
-### Update Operations
-
-**[1] Status**
-- View installer status, reboot requirements, last results, and service managers
-- Quick health check of Windows Update system
-
-**[2] Scan for Updates**
-- Scan for available updates with optional filters
-- Shows summary by severity (Critical, Important, Moderate, Low)
-- Export scan results to CSV
-
-**[3] Install ALL Updates**
-- Install all available updates automatically
-- Creates restore point before installation
-- Includes pre-flight system checks
-
-**[4] Install SELECTED Updates**
-- Choose specific updates from last scan
-- Select multiple updates using Out-GridView or console selection
-- Checks against KB exclusion list
-
-### Update Management
-
-**[5] Hide SELECTED Updates**
-- Hide unwanted updates
-- Automatically adds to KB exclusion list
-- Prevents updates from appearing in future scans
-
-**[6] Unhide by KB**
-- Unhide previously hidden updates
-- Removes from KB exclusion list
-
-**[7] Uninstall by KB**
-- Uninstall specific updates by KB number
-- Creates restore point before uninstallation
-- Use with caution
-
-**[8] Show Update History**
-- View update installation history
-- Filter by number of entries
-- Export history to CSV
-
-### System Maintenance
-
-**[9] Reset Windows Update Components**
-- Resets Windows Update services and cache
-- Use when experiencing persistent update problems
-- Creates restore point before reset
-- May require reboot
-
-**[10] Update PSWindowsUpdate Module**
-- Check for and install latest version of PSWindowsUpdate
-- Ensures you have the latest features and fixes
+**10 Update PSWindowsUpdate** compares the installed version with the PowerShell Gallery and offers the newer one.
 
 ### Configuration
 
-**[11] Target Computers**
-- Configure remote computers for update management
-- Supports comma-separated list of computer names
-- Leave blank for local computer only
+**11 Target computers** sets the computers that the other actions apply to. See [Remote computers](#remote-computers). Enter `local` to return to this computer.
 
-**[12] Settings**
-- Toggle update source (Windows Update / Microsoft Update)
-- Toggle auto reboot
-- Toggle ignore reboot
-- Toggle verbose output
-- Toggle system restore point creation
-- Toggle logging (transcript)
-- Manage KB exclusion list
+**12 Settings** is described [below](#settings).
 
 ### Advanced
 
-**[13] Remote Install Job**
-- Create SYSTEM-level scheduled task on remote computers
-- Reliable remote update installation
-- Requires PowerShell remoting enabled
+**13 Remote install job** starts an installation of all updates, except excluded KBs, on remote computers without scanning first.
 
-**[14] Generate Compliance Report**
-- Generate detailed compliance report
-- Includes system info, update status, and available updates
-- Exports to text file
+**14 Compliance report** scans and writes a report as text and JSON. The result is one of:
 
----
+- `COMPLIANT`: no outstanding updates. Excluded KBs are listed separately and do not count.
+- `NOT COMPLIANT`: updates are outstanding.
+- `UNKNOWN`: the scan failed, or at least one target could not be reached.
 
-## 🎨 Color Guide
+**15 Live dashboard** shows the state of this computer and refreshes every 5 seconds until you press a key.
 
-The script uses colors to make information easier to understand:
+## Settings
 
-- **Cyan** (ℹ) - Informational messages
-- **Green** (✓) - Success messages
-- **Yellow** (⚠) - Warning messages
-- **Red** (✗) - Error messages
-- **Gray** - Secondary information
+| Number | Setting | Notes |
+|---|---|---|
+| 1 | Update source | Microsoft Update also covers Office and other Microsoft products. It bypasses WSUS |
+| 2 | Restart automatically | Restarts without asking when an update needs it |
+| 3 | Never restart or ask | Turns off setting 2, and the other way round |
+| 4 | Detailed module output | Shows the verbose messages of PSWindowsUpdate |
+| 5 | Create restore points | Before installing, uninstalling and resetting. Not available on Windows Server |
+| 6 | Logging | Records this session |
+| 7 | KB exclusion list | Add, remove or clear. `5031234` and `KB5031234` are the same |
+| 8 | Appearance and sounds | See below |
 
----
+**Appearance and sounds**
 
-## 🛡️ Pre-Flight Checks
+| Setting | Values |
+|---|---|
+| Color theme | Default, Matrix, Amber, Ocean, HighContrast |
+| Border style | Single, Double, Heavy, Rounded, ASCII |
+| Banner | Standard, Slant, Cyberpunk |
+| Color gradients | Need a terminal with 24-bit color, such as Windows Terminal |
+| Banner animation, animation speed | Draws the banner line by line: Slow, Normal, Fast |
+| Screen transitions | A short wipe between screens |
+| Dashboard above the menu | Restart status, disk space, last scan, policies |
+| Sounds | One switch for all, plus one for each event |
+| Performance mode | Turns off all effects, sounds included |
 
-Before major operations, the script performs automatic checks:
+Choose ASCII borders if the frame shows wrong characters. Effects are off in unattended runs and when the output goes to a file.
 
-1. **Internet Connectivity** - Tests connection to update servers
-2. **Disk Space** - Ensures sufficient free space (10GB+ recommended)
-3. **Windows Update Service** - Verifies service is running
-4. **PowerShell Version** - Shows version information (detailed mode)
+## Unattended mode
 
-Failed checks will prompt you to decide whether to continue.
+`-Action` runs once and never waits for input. The result is written as objects, so you can work with it in PowerShell.
 
----
+| Action | Result |
+|---|---|
+| `Status` | One row per computer |
+| `Scan` | One row per available update, with an `Excluded` column |
+| `Install` | One row per update, with a `Result` column |
+| `History` | The latest 50 entries |
+| `Report` | The compliance report. As `.csv`, only its list of updates |
 
-## ⚙️ Configuration File
+Differences from the menu:
 
-The script stores configuration in JSON format at:
+- Problems in the pre-flight checks stop an installation with exit code 3. Warnings do not.
+- A restore point that cannot be created is reported, and the installation continues.
+- Nothing is restarted unless `AutoReboot` is on. Exit code 3010 tells you that a restart is needed.
+- Missing software is not installed, and administrator rights are not requested. The run ends with 2 or 5.
+- A damaged configuration file stops the run, because it could contain exclusions.
+
+**Values in the `Result` column**
+
+| Value | Meaning |
+|---|---|
+| `Installed` | Done |
+| `Excluded` | Skipped, because the KB is on the exclusion list |
+| `Submitted`, `SubmitFailed` | Remote target: the job was started, or could not be created |
+| `NotInstalled` | Windows Update did not report a result |
+| Anything else | The last state that Windows Update reported, such as `Failed` or `InstalledWithErrors` |
+
+Exit code 1 means that at least one update has a result other than the first three (`Installed`, `Excluded`, `Submitted`), that a computer could not be reached, or that the run itself failed. The full list of exit codes is in the [README](README.md#unattended-use).
+
+`Status` also works without administrator rights, but some values may then be missing. The `Problem` column names them, and the exit code is 1.
+
+## Remote computers
+
+Prepare each target once, as administrator on the target:
+
+```powershell
+Install-Module PSWindowsUpdate -Scope AllUsers
+Enable-WURemoting
 ```
-%APPDATA%\WindowsUpdateManager\config.json
+
+`Enable-WURemoting` opens firewall rules. Use it only in networks you trust, and check it against your own policies.
+
+Windows does not let a remote session install updates. The script therefore creates a task named `WindowsUpdateManager` on the target, which installs as SYSTEM. It writes its log on the target:
+
+```
+C:\Windows\Temp\WindowsUpdateManager.log
 ```
 
-### Configuration Options
+From your computer, open `\\TARGET\admin$\Temp\WindowsUpdateManager.log`. "Submitted" means that the task was started, not that the updates are installed.
+
+If a target cannot be reached, the script names it and continues with the others. Disk space checks, restore points and the installer status cover this computer only.
+
+## Configuration file
+
+Default location: `%APPDATA%\WindowsUpdateManager\config.json`
 
 ```json
 {
+  "ConfigVersion": 2,
   "UseMicrosoftUpdate": true,
   "AutoReboot": false,
   "IgnoreReboot": false,
@@ -232,310 +192,51 @@ The script stores configuration in JSON format at:
   "TargetComputers": [],
   "CreateRestorePoint": true,
   "ExcludedKBs": [],
-  "AutoAcceptEULA": false,
   "Visual": {
     "AsciiArtStyle": "Cyberpunk",
-    "EnableAnimations": true,
-    "EnableSounds": false,
-    "AnimationSpeed": "Normal",
     "ColorTheme": "Default",
-    "ShowTransitions": false,
     "BorderStyle": "Double",
-    "ShowLiveDashboard": false,
     "EnableGradients": true,
+    "EnableAnimations": true,
+    "AnimationSpeed": "Normal",
+    "ShowTransitions": false,
+    "ShowLiveDashboard": false,
+    "EnableSounds": false,
     "PerformanceMode": false
   },
   "Sounds": {
-    "Startup": false,
-    "Success": false,
-    "Error": false,
-    "Warning": false,
-    "Complete": false,
+    "Startup": true,
+    "Success": true,
+    "Error": true,
+    "Warning": true,
+    "Complete": true,
     "MenuClick": false
   }
 }
 ```
 
-- **UseMicrosoftUpdate**: Use Microsoft Update (true) or Windows Update only (false)
-- **AutoReboot**: Automatically reboot after updates if required
-- **IgnoreReboot**: Install updates even if reboot is pending
-- **Verbose**: Show detailed output from PSWindowsUpdate cmdlets
-- **TargetComputers**: Array of remote computer names (empty = local)
-- **CreateRestorePoint**: Create system restore point before updates
-- **ExcludedKBs**: Array of KB numbers to exclude (hidden updates)
-- **AutoAcceptEULA**: Automatically accept EULAs (use with caution)
-- **Visual**: Object controlling UI visuals, ASCII themes, box-drawing styles, and color gradients
-- **Sounds**: Object controlling audio feedback for script lifecycle events and interactions
+Files from 3.0.0 work as they are. Missing settings get their default value, and invalid values are replaced. If the file cannot be read at all, the menu saves a copy with `.bad_` and the date in its name and starts with default settings.
 
----
+## Logs and reports
 
-## 📝 Logging
+Both folders are next to the configuration file:
 
-### Transcript Logging
-Enable via Settings menu ([12] → [6])
+| File | Content |
+|---|---|
+| `logs\ErrorLog_<date>.txt` | Errors with details. Only created when something goes wrong |
+| `logs\Transcript_<date>.log` | The session, if logging is on |
+| `reports\` | CSV exports and compliance reports from the menu |
 
-Logs stored in:
-```
-%APPDATA%\WindowsUpdateManager\logs\Transcript_YYYYMMDD_HHMMSS.log
-```
+The script does not delete old files.
 
-### Error Logging
-Automatic error logging to:
-```
-%APPDATA%\WindowsUpdateManager\logs\ErrorLog_YYYYMMDD_HHMMSS.txt
-```
+## Troubleshooting
 
-Logs all errors with timestamps and exception details.
+**The scan finds nothing, but Settings shows updates.** Compare the update source (menu 12). Optional and gradually released updates can appear in Settings first. Check the policies under Status.
 
----
+**An update is not offered.** Status shows WSUS, pauses, deferrals and a pinned feature release. The update may also be hidden: try menu 6.
 
-## 🔧 Command-Line Parameters
+**No restore point is created.** System Protection is often off. Turn it on with `SystemPropertiesProtection.exe`. Windows also skips a restore point if there is one from the last 24 hours.
 
-```powershell
-.\WindowsUpdate-Manager.ps1 [parameters]
-```
+**The remote job cannot be created.** Check the steps under [Remote computers](#remote-computers) and that your account is an administrator on the target.
 
-### Available Parameters
-
-**-NoElevation**
-- Prevents automatic elevation to Administrator
-- Use only if already running elevated
-
-**-ConfigPath** <path>
-- Custom configuration file path
-- Default: `%APPDATA%\WindowsUpdateManager\config.json`
-
-**-LogPath** <path>
-- Custom transcript log path
-- Default: Auto-generated in logs folder
-
-**-SkipDependencyCheck**
-- Skips automatic dependency checking and installation
-- Use only if dependencies are confirmed installed
-
-**-Silent**
-- Minimizes user prompts for automated operation
-- Use with caution
-
-### Examples
-
-```powershell
-# Run with default settings
-.\WindowsUpdate-Manager.ps1
-
-# Run without elevation (already admin)
-.\WindowsUpdate-Manager.ps1 -NoElevation
-
-# Custom config and log paths
-.\WindowsUpdate-Manager.ps1 -ConfigPath "C:\Config\wu.json" -LogPath "C:\Logs\wu.log"
-
-# Skip dependency checks (faster startup)
-.\WindowsUpdate-Manager.ps1 -SkipDependencyCheck
-```
-
----
-
-## 🎯 Common Use Cases
-
-### Scenario 1: First-time Setup
-1. Run the script
-2. Follow the first-run wizard
-3. Let dependencies auto-install
-4. Consider upgrading to PowerShell 7.5+
-
-### Scenario 2: Scan and Install Specific Updates
-1. Select **[2] Scan for updates**
-2. Review the available updates
-3. Select **[4] Install SELECTED updates**
-4. Choose updates from the list
-5. Confirm installation
-
-### Scenario 3: Hide Unwanted Updates
-1. Select **[2] Scan for updates**
-2. Select **[5] Hide SELECTED updates**
-3. Choose updates to hide
-4. Updates are hidden and added to exclusion list
-
-### Scenario 4: Remote Update Management
-1. Select **[11] Target computers**
-2. Enter comma-separated computer names
-3. Select **[13] Remote install job**
-4. Specify targets and options
-5. Job runs as SYSTEM on remote computers
-
-### Scenario 5: Windows Update Problems
-1. Select **[9] Reset Windows Update components**
-2. Confirm the reset operation
-3. Restore point is created automatically
-4. Reboot if prompted
-
-### Scenario 6: Compliance Reporting
-1. Select **[14] Generate compliance report**
-2. Report is generated with system info and update status
-3. Open report for review or archival
-
----
-
-## 🔒 Security Considerations
-
-### Administrator Privileges
-- Required for most update operations
-- Script auto-elevates when needed
-- Visual indicator shows elevation status
-
-### System Restore Points
-- Created before major operations
-- Provides rollback capability
-- Can be disabled in settings if needed
-
-### KB Exclusion List
-- Persistent list of hidden updates
-- Prevents unwanted updates from installing
-- Manage via Settings → Manage KB Exclusion List
-
-### Remote Operations
-- Requires PowerShell remoting enabled
-- Uses SYSTEM account for reliability
-- Ensure appropriate network security
-
----
-
-## 🐛 Troubleshooting
-
-### Issue: PSWindowsUpdate Won't Install
-
-**Solution:**
-1. Ensure you're running as Administrator
-2. Check internet connectivity
-3. Verify NuGet provider is installed
-4. Try manual installation:
-   ```powershell
-   Install-PackageProvider -Name NuGet -Force
-   Install-Module -Name PSWindowsUpdate -Force
-   ```
-
-### Issue: Updates Won't Install
-
-**Solution:**
-1. Run pre-flight checks
-2. Check disk space (need 10GB+)
-3. Verify Windows Update service is running
-4. Try resetting Windows Update components ([9])
-
-### Issue: Elevation Fails
-
-**Solution:**
-1. Right-click PowerShell → "Run as Administrator"
-2. Then run the script manually
-3. Or use `-NoElevation` parameter
-
-### Issue: Remote Computers Not Responding
-
-**Solution:**
-1. Verify PowerShell remoting is enabled:
-   ```powershell
-   Enable-PSRemoting -Force
-   ```
-2. Check firewall rules
-3. Verify network connectivity
-4. Ensure PSWindowsUpdate is installed on targets
-
-### Issue: Script Hangs on History
-
-**Solution:**
-1. Limit history entries with a number (e.g., 50)
-2. Windows Update history can be very large
-3. Consider using smaller numbers for initial query
-
----
-
-## 📊 Performance Tips
-
-1. **Use PowerShell 7.5+** for best performance
-2. **Enable verbose mode** only when troubleshooting
-3. **Limit history queries** to recent entries
-4. **Use local targeting** for faster operations
-5. **Schedule off-peak** for large update installations
-
----
-
-## 🔄 Upgrade from v2
-
-If you're upgrading from the v2 script:
-
-### What's New in v3
-- Automatic dependency management
-- Enhanced color-coded UI
-- Pre-flight system checks
-- System restore point creation
-- KB exclusion list
-- Compliance reporting
-- Improved error handling and logging
-- First-run configuration wizard
-- PowerShell 7.5+ installation option
-- ASCII art titles with multiple styles (Standard, Slant, Cyberpunk)
-- Color gradients and 24-bit RGB support (PS7+)
-- Sound effects for key actions
-- Responsive layout that adapts to console size
-- Enhanced box-drawing characters for professional borders
-- Advanced status displays with visual indicators
-- Visual settings configuration objects (animations, sounds, themes)
-
-### Configuration Migration
-- v3 will use your existing config file automatically
-- New visual options will be automatically seeded with default values
-- Old settings can be manually re-entered via Settings menu if needed
-- No data loss - old config properties are not modified
-
----
-
-## 📞 Support & Feedback
-
-### Getting Help
-- Run the script with `-Verbose` parameter for detailed output
-- Check error logs in `%APPDATA%\WindowsUpdateManager\logs\`
-- Review transcript logs if logging is enabled
-
-### Documentation
-- Built-in help: `Get-Help .\WindowsUpdate-Manager.ps1 -Full`
-- PSWindowsUpdate docs: https://www.powershellgallery.com/packages/PSWindowsUpdate
-
----
-
-## 📜 License
-
-This script is provided "as-is" without warranty of any kind. Use at your own risk.
-
----
-
-## 🎓 Best Practices
-
-1. **Always create restore points** before major changes
-2. **Test on non-production systems** first
-3. **Review updates** before installing (use scan first)
-4. **Keep exclusion list** current and minimal
-5. **Regular compliance reports** for audit trails
-6. **Schedule updates** during maintenance windows
-7. **Verify pre-flight checks** before mass deployments
-8. **Enable logging** for troubleshooting and audits
-
----
-
-## 🚀 Quick Start Checklist
-
-- [ ] Run script (auto-elevates to Administrator)
-- [ ] Complete first-run wizard
-- [ ] Consider installing PowerShell 7.5+
-- [ ] Verify dependencies are installed
-- [ ] Configure settings to your preferences
-- [ ] Run initial scan for updates
-- [ ] Review and install updates as needed
-- [ ] Set up KB exclusions if needed
-- [ ] Enable logging for audit trail
-- [ ] Generate compliance report
-
----
-
-**Enjoy professional Windows Update management with WindowsUpdate-Manager v3!**
-
-For questions or issues, please refer to the error logs or enable verbose mode for detailed diagnostics.
+**Scans keep failing.** Restart, then use menu 9, restart again and scan.
