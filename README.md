@@ -4,6 +4,8 @@
 
 One PowerShell script to scan for, install, hide and uninstall Windows updates. Use it through a menu, or run it unattended from Task Scheduler, Intune or an RMM tool. It builds on the [PSWindowsUpdate](https://www.powershellgallery.com/packages/PSWindowsUpdate) module.
 
+![Windows Update Manager main menu](screenshots/Main_Menu.png)
+
 Current version: 3.1.0. See the [changelog](CHANGELOG.md). If you use 3.0.0, update: its install, uninstall and reset actions did not work.
 
 ## Requirements
@@ -31,15 +33,11 @@ powershell.exe -ExecutionPolicy Bypass -File .\WindowsUpdate-Manager.ps1
 
 The launcher and command apply `-ExecutionPolicy Bypass` to that PowerShell process only. They cannot override an execution policy enforced by Group Policy. The script offers to install PSWindowsUpdate if it is missing, then a short wizard asks for your preferences.
 
-## Screenshots
+## More screenshots
 
 The first-run wizard walks through update source, restart behavior, restore points and other preferences.
 
 ![Windows Update Manager first-run setup](screenshots/Startup.png)
-
-The main menu groups update, management, maintenance, configuration and advanced actions.
-
-![Windows Update Manager main menu](screenshots/Main_Menu.png)
 
 Settings can be revisited later to change update behavior and appearance.
 
