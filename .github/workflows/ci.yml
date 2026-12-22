@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / ${{ matrix.shell }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # windows-11-arm is a Windows 11 desktop; windows-2025 covers x64 and Windows Server.
+        os: [windows-11-arm, windows-2025]
+        # powershell is Windows PowerShell 5.1, pwsh is PowerShell 7.
+        shell: [powershell, pwsh]
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show the environment
+        run: |
+          $PSVersionTable | Format-Table
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption, BuildNumber, OSArchitecture, ProductType
+
+      - name: Install modules
+        run: |
+          [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+          Set-PSRepository PSGallery -InstallationPolicy Trusted
+          Install-Module Pester -MinimumVersion 5.5.0 -MaximumVersion 5.99.99 -Scope CurrentUser -Force -SkipPublisherCheck
+          Install-Module PSScriptAnalyzer, PSWindowsUpdate -Scope CurrentUser -Force
+
+      - name: PSScriptAnalyzer
+        run: |
+          $findings = @(Invoke-ScriptAnalyzer -Path .\WindowsUpdate-Manager.ps1 -Settings .\PSScriptAnalyzerSettings.psd1)
+          $findings | Format-Table RuleName, Severity, Line, Message -AutoSize -Wrap
+          if ($findings.Count -gt 0) { throw "$($findings.Count) finding(s)" }
+
+      - name: Pester
+        run: |
+          Import-Module Pester -MinimumVersion 5.5.0 -MaximumVersion 5.99.99
+          $config = New-PesterConfiguration
+          $config.Run.Path = '.\tests'
+          $config.Run.Throw = $true
+          $config.Output.Verbosity = 'Detailed'
+          Invoke-Pester -Configuration $config
+
+      - name: Real run - Status
+        run: |
+          & (Get-Process -Id $PID).Path -NoProfile -File .\WindowsUpdate-Manager.ps1 -Action Status -ConfigPath .\ci\config.json -OutputPath .\ci\status.json
+          $code = $LASTEXITCODE
+          Get-Content .\ci\status.json
+          if ($code -ne 0) { throw "Exit code $code" }
+
+      - name: Real run - Scan
+        run: |
+          & (Get-Process -Id $PID).Path -NoProfile -File .\WindowsUpdate-Manager.ps1 -Action Scan -ConfigPath .\ci\config.json -OutputPath .\ci\scan.json
+          $code = $LASTEXITCODE
+          Get-Content .\ci\scan.json
+          if ($code -ne 0) { throw "Exit code $code" }
+
+      - name: Real run - Report
+        run: |
+          & (Get-Process -Id $PID).Path -NoProfile -File .\WindowsUpdate-Manager.ps1 -Action Report -ConfigPath .\ci\config.json -OutputPath .\ci\report.txt
+          $code = $LASTEXITCODE
+          Get-Content .\ci\report.txt
+          if ($code -ne 0) { throw "Exit code $code" }
+
+      - name: Real run - find the scanned updates again by ID, as an installation does
+        run: |
+          . .\WindowsUpdate-Manager.ps1 -ConfigPath .\ci\config.json
+          $script:Config = Import-Config
+          Import-Module PSWindowsUpdate
+          $scan = Get-Content .\ci\scan.json -Raw | ConvertFrom-Json
+          $items = @($scan | Where-Object { $_ })
+          "Updates in the scan: $($items.Count)"
+          if ($items.Count -gt 0) {
+            $selector = Get-UpdateSelector -Item $items
+            $again = @(Invoke-UpdateScan -Filter $selector)
+            "Found again: $($again.Count)"
+            if ($again.Count -ne $items.Count) { throw 'The update IDs do not select the same updates.' }
+          }
