@@ -98,21 +98,22 @@ jobs:
           Get-Content .\ci\report.txt
           if ($code -ne 0) { throw "Exit code $code" }
 
-      - name: Real run - find the scanned updates again by ID, as an installation does
+      # Defender can update itself at any moment, so only updates offered before and after count.
+      - name: Real run - select updates by ID, as an installation does
         if: ${{ !cancelled() }}
         run: |
           . .\WindowsUpdate-Manager.ps1 -ConfigPath .\ci\config.json
-          $script:Config = Import-Config
+          $script:Config = Get-DefaultConfig
           Import-Module PSWindowsUpdate
-          $scan = Get-Content .\ci\scan.json -Raw | ConvertFrom-Json
-          $items = @($scan | Where-Object { $_ })
-          "Updates in the scan: $($items.Count)"
-          if ($items.Count -gt 0) {
-            $selector = Get-UpdateSelector -Item $items
-            $again = @(Invoke-UpdateScan -Filter $selector)
-            "Found again: $($again.Count)"
-            if ($again.Count -ne $items.Count) { throw 'The update IDs do not select the same updates.' }
-          }
+          $before = @(Invoke-UpdateScan)
+          if ($before.Count -eq 0) { '::notice::Skipped: no updates are offered.'; exit 0 }
+          $byId = @(Invoke-UpdateScan -Filter (Get-UpdateSelector -Item $before))
+          $after = @(Invoke-UpdateScan)
+          $expected = @($before.UpdateID | Where-Object { $_ -in $after.UpdateID })
+          "Before: $($before.Count)   By ID: $($byId.Count)   After: $($after.Count)"
+          $missing = @($expected | Where-Object { $_ -notin $byId.UpdateID })
+          $extra = @($byId.UpdateID | Where-Object { $_ -notin $before.UpdateID })
+          if ($missing.Count -gt 0 -or $extra.Count -gt 0) { throw "Missing: $($missing -join ', ')  Extra: $($extra -join ', ')" }
 
       - name: Real run - restore points
         if: ${{ !cancelled() && matrix.os == 'windows-11-arm' }}
