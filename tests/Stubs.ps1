@@ -24,7 +24,7 @@ function Get-WULastResults { [CmdletBinding(SupportsShouldProcess)] param([strin
 function Get-WURebootStatus { [CmdletBinding(SupportsShouldProcess)] param([string[]]$ComputerName, [switch]$Silent) }
 function Get-WUServiceManager { [CmdletBinding(SupportsShouldProcess)] param([string[]]$ComputerName) }
 function Add-WUServiceManager { [CmdletBinding(SupportsShouldProcess)] param([string[]]$ComputerName, [switch]$MicrosoftUpdate) }
-function Reset-WUComponents { [CmdletBinding(SupportsShouldProcess)] param([string[]]$ComputerName) }
+function Reset-WUComponents { [CmdletBinding(SupportsShouldProcess)] param() }
 function Invoke-WUJob {
   [CmdletBinding(SupportsShouldProcess)]
   param([string[]]$ComputerName, [string]$TaskName, [string]$Script, [switch]$RunNow, [switch]$Force)

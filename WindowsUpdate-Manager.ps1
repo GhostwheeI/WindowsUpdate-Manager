@@ -1086,6 +1086,19 @@ function Get-WUParameter {
   return $params
 }
 
+function Expand-Result {
+  <# PSWindowsUpdate can return several results as one collection object. Passes them on one by one. #>
+  param([Parameter(ValueFromPipeline)]$InputObject)
+  process { foreach ($entry in $InputObject) { if ($null -ne $entry) { $entry } } }
+}
+
+function ConvertTo-DateText {
+  <# Text sorts and exports the same everywhere; Windows PowerShell 5.1 writes dates to JSON as
+     /Date(...)/. Windows reports "never" as the year 1601, which becomes nothing. #>
+  param([AllowNull()]$Date)
+  if ($Date -is [datetime] -and $Date.Year -gt 1980) { return $Date.ToString('yyyy-MM-dd HH:mm:ss') }
+}
+
 function Invoke-ForEachTarget {
   <# Runs a script block once for this computer, or once per target computer. It receives a hashtable
      to splat (empty, or ComputerName) and the computer's name. One unreachable target does not stop
@@ -1118,7 +1131,7 @@ function Register-MicrosoftUpdate {
   try {
     $params = Get-WUParameter
     # Compared by ID, because the service name is localized.
-    $registered = @(Get-WUServiceManager @params @Remote | Where-Object { $_.ServiceID -eq $script:MicrosoftUpdateServiceId })
+    $registered = @(Get-WUServiceManager @params @Remote | Expand-Result | Where-Object { $_.ServiceID -eq $script:MicrosoftUpdateServiceId })
     if ($registered.Count -gt 0) { return }
     Write-Info 'Registering the Microsoft Update service...'
     Add-WUServiceManager -MicrosoftUpdate @params @Remote | Out-Null
@@ -1171,7 +1184,7 @@ function Invoke-UpdateScan {
   $items = @(Invoke-ForEachTarget {
       param($remote, $computer)
       Register-MicrosoftUpdate -Remote $remote
-      Get-WindowsUpdate @params @remote | Where-Object { $_ } | ConvertTo-UpdateItem -ComputerName $computer
+      Get-WindowsUpdate @params @remote | Expand-Result | ConvertTo-UpdateItem -ComputerName $computer
     })
   $script:LastScan = $items
   $script:LastScanTime = Get-Date
@@ -1209,7 +1222,7 @@ function Install-LocalUpdate {
 
   # The module reports each update once per stage: accepted, downloaded, installed.
   $results = @{}
-  Install-WindowsUpdate @params -AcceptAll | Where-Object { $_.Title } | ForEach-Object {
+  Install-WindowsUpdate @params -AcceptAll | Expand-Result | Where-Object { $_.Title } | ForEach-Object {
     $title = [string]$_.Title
     $isFailure = ([string]$results[$title] -match 'Failed|Aborted|WithErrors')
     if (-not $isFailure) { $results[$title] = [string]$_.Result }
@@ -1311,7 +1324,7 @@ function Find-UpdatePackage {
   if ($described.Count -gt 0) { return $described }
 
   $params = Get-WUParameter
-  $builds = @(Get-WUHistory @params -Last 200 | Where-Object { $_.Title -match "\b$KB\b" -and $_.Title -match '\((\d{5}\.\d+)\)' } |
+  $builds = @(Get-WUHistory @params -Last 200 | Expand-Result | Where-Object { $_.Title -match "\b$KB\b" -and $_.Title -match '\((\d{5}\.\d+)\)' } |
       ForEach-Object { [regex]::Match($_.Title, '\((\d{5}\.\d+)\)').Groups[1].Value } | Select-Object -Unique)
   return @($rollups | Where-Object {
       $version = ($_.PackageName -split '~')[-1]
@@ -1356,9 +1369,9 @@ function Get-StatusObject {
 
   try {
     $params = Get-WUParameter
-    $last = Get-WULastResults @params @remote | Select-Object -First 1
-    $status.LastSearch = $last.LastSearchSuccessDate
-    $status.LastInstallation = $last.LastInstallationSuccessDate
+    $last = Get-WULastResults @params @remote | Expand-Result | Select-Object -First 1
+    $status.LastSearch = ConvertTo-DateText $last.LastSearchSuccessDate
+    $status.LastInstallation = ConvertTo-DateText $last.LastInstallationSuccessDate
   } catch { $problems += "Last results: $($_.Exception.Message)" }
 
   $status.Problem = $problems -join '; '
@@ -1376,7 +1389,8 @@ function Get-HistoryItem {
   $params = Get-WUParameter
   return @(Invoke-ForEachTarget {
       param($remote, $computer)
-      Get-WUHistory @params @remote -Last $Last | Select-Object @{ N = 'ComputerName'; E = { $computer } }, Date, OperationName, Result, KB, Title
+      Get-WUHistory @params @remote -Last $Last | Expand-Result |
+        Select-Object @{ N = 'ComputerName'; E = { $computer } }, @{ N = 'Date'; E = { ConvertTo-DateText $_.Date } }, OperationName, Result, KB, Title
     })
 }
 
@@ -1698,7 +1712,7 @@ function Invoke-HideAction {
   $params += Get-UpdateSelector -Item $items
   $changed = @(Invoke-ForEachTarget {
       param($remote)
-      Get-WindowsUpdate @params @remote -Hide
+      Get-WindowsUpdate @params @remote -Hide | Expand-Result
     })
   $script:LastScan = @()
 
@@ -1720,7 +1734,7 @@ function Invoke-UnhideAction {
   $params = Get-WUParameter -Source
   $changed = @(Invoke-ForEachTarget {
       param($remote)
-      Get-WindowsUpdate @params @remote -KBArticleID $kb -WithHidden -Hide:$false
+      Get-WindowsUpdate @params @remote -KBArticleID $kb -WithHidden -Hide:$false | Expand-Result
     })
   $script:LastScan = @()
 
@@ -1789,11 +1803,11 @@ function Invoke-HistoryAction {
 
   $width = Get-LayoutWidth
   Write-Host ''
-  Write-Themed ('  {0,-16}  {1,-12}  {2,-10}  {3}' -f 'Date', 'Result', 'KB', 'Title') -Role Accent
+  Write-Themed ('  {0,-19}  {1,-12}  {2,-10}  {3}' -f 'Date', 'Result', 'KB', 'Title') -Role Accent
   foreach ($entry in $items) {
     $role = if ($entry.Result -match 'Failed|Aborted') { 'Error' } elseif ($entry.Result -match 'WithErrors') { 'Warning' } else { 'Text' }
     $prefix = if ($script:Config.TargetComputers.Count -gt 0) { "$($entry.ComputerName): " } else { '' }
-    $line = '  {0,-16:yyyy-MM-dd HH:mm}  {1,-12}  {2,-10}  {3}{4}' -f $entry.Date, $entry.Result, $entry.KB, $prefix, $entry.Title
+    $line = '  {0,-19}  {1,-12}  {2,-10}  {3}{4}' -f $entry.Date, $entry.Result, $entry.KB, $prefix, $entry.Title
     Write-Themed (Format-Cell $line $width).TrimEnd() -Role $role
   }
   Write-Host ''
@@ -1801,16 +1815,17 @@ function Invoke-HistoryAction {
 }
 
 function Invoke-ResetAction {
+  if ($script:Config.TargetComputers.Count -gt 0) {
+    Write-Warn 'Components can only be reset on this computer. Run the script on the target, or switch to this computer under Target computers.'
+    return
+  }
   Write-Warn 'This stops the update services, clears the update cache and re-registers the components.'
   Write-Info 'Update history shown in Settings is lost. Installed updates are not affected.'
   if (-not (Read-YesNo 'Reset the Windows Update components?')) { return }
   if (-not (Confirm-RestorePoint -Description 'Before Windows Update reset')) { return }
 
   $params = Get-WUParameter
-  Invoke-ForEachTarget {
-    param($remote)
-    Reset-WUComponents @params @remote | Out-Host
-  }
+  Reset-WUComponents @params | Out-Host
   Write-Success 'Reset finished. Restart the computer before the next scan.'
   Invoke-Sound -Name Success
 }

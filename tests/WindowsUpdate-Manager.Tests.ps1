@@ -161,6 +161,11 @@ Describe 'WindowsUpdate-Manager' {
       $item.SizeMB | Should -Be 50
     }
 
+    It 'handles several updates that the module returns as one collection' {
+      Mock Get-WindowsUpdate { , ([Collections.Generic.List[object]]@((New-FakeUpdate 'KB5031234'), (New-FakeUpdate 'KB5039999'))) }
+      (Invoke-UpdateScan).KB | Should -Be @('KB5031234', 'KB5039999')
+    }
+
     It 'leaves the KB empty when an update has none' {
       Mock Get-WindowsUpdate { New-FakeUpdate -KB '' -Title 'Driver' }
       (Invoke-UpdateScan).KB | Should -BeNullOrEmpty
@@ -231,13 +236,20 @@ Describe 'WindowsUpdate-Manager' {
       (Install-UpdateItem $item 6>$null).Result | Should -Be $final
     }
 
+    It 'reads results that the module returns as one collection' {
+      Mock Install-WindowsUpdate { , ([Collections.Generic.List[object]]@([pscustomobject]@{ Title = 'First'; Result = 'Installed' }, [pscustomobject]@{ Title = 'Second'; Result = 'Failed' })) }
+      $items = (New-FakeUpdate 'KB5031234' 'First'), (New-FakeUpdate 'KB5035555' 'Second') | ConvertTo-UpdateItem
+      (Install-UpdateItem $items 6>$null).Result | Should -Be @('Installed', 'Failed')
+    }
+
     It 'keeps a failed download as the result even if a later stage is reported' {
       Mock Install-WindowsUpdate { [pscustomobject]@{ Title = 'First'; Result = 'Failed' }; [pscustomobject]@{ Title = 'First'; Result = 'Installed' } }
       (Install-UpdateItem (New-FakeUpdate 'KB5031234' 'First' | ConvertTo-UpdateItem) 6>$null).Result | Should -Be 'Failed'
     }
 
-    It 'goes ahead when restore points are turned off or skipped' {
+    It 'goes ahead without a question when the restore point was skipped' {
       Mock New-SystemRestorePoint { 'Skipped' }
+      Mock Read-Host { if ($Prompt -match 'restore point') { 'n' } else { 'y' } }
       Get-Screen { Invoke-InstallAllAction } | Out-Null
       Should -Invoke Install-WindowsUpdate -Exactly 1
     }
@@ -428,6 +440,18 @@ Describe 'WindowsUpdate-Manager' {
       Mock Get-WULastResults { [pscustomobject]@{ LastSearchSuccessDate = Get-Date; LastInstallationSuccessDate = $null } }
       $word = if ($pending) { 'Yes' } else { 'No' }
       Get-Screen { Invoke-StatusAction } | Should -Match "RestartPending\s*: $word"
+    }
+
+    It 'shows no date where Windows reports the year 1601' {
+      ConvertTo-DateText ([datetime]'1601-01-01') | Should -BeNullOrEmpty
+      ConvertTo-DateText ([datetime]'2026-12-01 08:30') | Should -Be '2026-12-01 08:30:00'
+    }
+
+    It 'refuses to reset remote computers, which the module cannot do' {
+      $script:Config.TargetComputers = @('PC1')
+      Mock Reset-WUComponents { }
+      Get-Screen { Invoke-ResetAction } | Should -Match 'only be reset on this computer'
+      Should -Invoke Reset-WUComponents -Exactly 0
     }
 
     It 'resets without a module prompt' {

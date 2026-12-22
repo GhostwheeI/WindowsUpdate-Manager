@@ -72,7 +72,7 @@ If an installation needs a restart, the script asks, unless you changed that in 
 
 ### Maintenance
 
-**9 Reset update components** stops the update services, clears the update cache and registers the components again. Use it when scans or installations keep failing. The history shown in Settings is lost. Installed updates stay. Restart afterwards.
+**9 Reset update components** stops the update services, clears the update cache and registers the components again. Use it when scans or installations keep failing. The history shown in Settings is lost. Installed updates stay. Restart afterwards. This action works on this computer only.
 
 **10 Update PSWindowsUpdate** compares the installed version with the PowerShell Gallery and offers the newer one.
 
