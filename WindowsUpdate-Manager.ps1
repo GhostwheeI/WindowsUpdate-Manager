@@ -1697,7 +1697,7 @@ function Invoke-HideAction {
   $params = Get-WUParameter -Source
   $params += Get-UpdateSelector -Item $items
   $changed = @(Invoke-ForEachTarget {
-      param($remote, $computer)
+      param($remote)
       Get-WindowsUpdate @params @remote -Hide
     })
   $script:LastScan = @()
@@ -1719,7 +1719,7 @@ function Invoke-UnhideAction {
 
   $params = Get-WUParameter -Source
   $changed = @(Invoke-ForEachTarget {
-      param($remote, $computer)
+      param($remote)
       Get-WindowsUpdate @params @remote -KBArticleID $kb -WithHidden -Hide:$false
     })
   $script:LastScan = @()
@@ -1744,7 +1744,7 @@ function Invoke-UninstallAction {
     if (-not (Read-YesNo "Uninstall $kb from $($script:Config.TargetComputers -join ', ')?")) { return }
     $params = Get-WUParameter
     Invoke-ForEachTarget {
-      param($remote, $computer)
+      param($remote)
       Remove-WindowsUpdate @params @remote -KBArticleID $kb -IgnoreReboot | Out-Host
     }
     Write-Info 'Request sent. Restart the targets, then check their update history.'
@@ -1808,7 +1808,7 @@ function Invoke-ResetAction {
 
   $params = Get-WUParameter
   Invoke-ForEachTarget {
-    param($remote, $computer)
+    param($remote)
     Reset-WUComponents @params @remote | Out-Host
   }
   Write-Success 'Reset finished. Restart the computer before the next scan.'
