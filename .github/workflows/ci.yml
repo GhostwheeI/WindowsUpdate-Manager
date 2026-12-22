@@ -99,3 +99,26 @@ jobs:
             "Found again: $($again.Count)"
             if ($again.Count -ne $items.Count) { throw 'The update IDs do not select the same updates.' }
           }
+
+      # The runner is discarded afterwards, so one small update can be installed for real. Everything
+      # but Microsoft Defender updates goes on the exclusion list, which this tests as well.
+      - name: Real run - Install Defender updates, exclude the rest
+        if: ${{ !cancelled() }}
+        run: |
+          $defender = 'KB4052623', 'KB2267602'
+          $scan = @(Get-Content .\ci\scan.json -Raw | ConvertFrom-Json | ForEach-Object { $_ })
+          $wanted = @($scan | Where-Object { $_.KB -in $defender })
+          if ($wanted.Count -eq 0 -or @($scan | Where-Object { -not $_.KB }).Count -gt 0) {
+            '::notice::Skipped: no Defender update is offered, or an update without a KB number could not be excluded.'
+            exit 0
+          }
+          $excluded = @($scan.KB | Where-Object { $_ -notin $defender } | Select-Object -Unique)
+          @{ ConfigVersion = 2; ExcludedKBs = $excluded } | ConvertTo-Json | Set-Content .\ci\install.config.json -Encoding UTF8
+          & (Get-Process -Id $PID).Path -NoProfile -File .\WindowsUpdate-Manager.ps1 -Action Install -ConfigPath .\ci\install.config.json -OutputPath .\ci\install.json
+          $code = $LASTEXITCODE
+          $rows = @(Get-Content .\ci\install.json -Raw | ConvertFrom-Json | ForEach-Object { $_ })
+          $rows | Format-Table Result, KB, Title -AutoSize -Wrap
+          if ($code -notin 0, 3010) { throw "Exit code $code" }
+          if (@($rows | Where-Object { $_.KB -in $defender -and $_.Result -ne 'Installed' }).Count -gt 0) { throw 'A Defender update was not installed.' }
+          if (@($rows | Where-Object { $_.KB -in $excluded -and $_.Result -ne 'Excluded' }).Count -gt 0) { throw 'An excluded update was not excluded.' }
+          exit 0
